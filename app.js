@@ -4,6 +4,18 @@ let log=read(),tab="home",area="all",max=99,P=null,tick=null,lock=null,audio=nul
 const write=()=>{try{localStorage.setItem("log",JSON.stringify(log))}catch(e){}};
 const day=t=>new Date(t).toDateString();
 const add=(n,m)=>{log.unshift({n,m,t:Date.now()});write()};
+const esc=t=>String(t).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+// videos the person imports are kept on this phone in IndexedDB
+let mine=[],note="",url=null;
+const db=new Promise((ok,no)=>{const r=indexedDB.open("nokit",1);r.onupgradeneeded=()=>r.result.createObjectStore("videos",{keyPath:"id",autoIncrement:true});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function store(mode,fn){const d=await db;return new Promise((ok,no)=>{const t=d.transaction("videos",mode),r=fn(t.objectStore("videos"));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})}
+async function load(){try{mine=await store("readonly",o=>o.getAll())}catch(e){note="This browser can't save videos."}if(tab=="videos")render()}
+async function importFiles(files){note="Saving, keep the app open...";render();try{navigator.storage.persist()}catch(e){}
+try{for(const f of files)await store("readwrite",o=>o.add({name:f.name.replace(/\.[^.]+$/,""),file:f}));note=""}catch(e){note="Couldn't save that video. Your phone may be low on space."}await load()}
+function play(id){const v=mine.find(v=>v.id==id);if(!v)return;url=URL.createObjectURL(v.file);const b=$("player");b.hidden=false;
+b.innerHTML=`<div><h1>${esc(v.name)}</h1></div><video controls autoplay playsinline src="${url}"></video><p id="verr">&nbsp;</p><button class="btn" data-close>Close</button>`;
+const el=b.querySelector("video");el.onended=()=>{add(v.name,Math.round(el.duration/60)||1);$("verr").textContent="Workout logged"};el.onerror=()=>{$("verr").textContent="This phone can't play this file. Try an MP4."}}
+const myVideos=()=>`<h2>On this phone</h2><p>Play your own video files without internet.</p><label class="btn add">Add videos<input type="file" id="file" accept="video/*" multiple hidden></label><p role="status">${note}</p>${mine.map(v=>`<div class="row"><button class="open" data-play="${v.id}"><span class="thumb">PLAY</span><span><b>${esc(v.name)}</b><small>${Math.round(v.file.size/1048576)} MB · works offline</small></span></button><button class="log" data-drop="${v.id}">Remove</button></div>`).join("")}`;
 const AREAS={all:"All",full:"Full body",upper:"Upper",lower:"Lower",abs:"Abs"};
 const mins=k=>S[k].length; // 30 s work plus 30 s rest is one minute each
 function streak(){const s=new Set(log.map(e=>day(e.t)));const d=new Date();if(!s.has(d.toDateString()))d.setDate(d.getDate()-1);let n=0;while(s.has(d.toDateString())){n++;d.setDate(d.getDate()-1)}return n}
@@ -18,8 +30,8 @@ home(){const pick=V[Math.floor(Date.now()/864e5)%V.length];return`<h1>Let's trai
 <div class="stats"><div class="card"><b>${streak()}</b><small>day streak</small></div><div class="card"><b>${log.length}</b><small>sessions</small></div><div class="card"><b>${log.reduce((t,e)=>t+(e.m||0),0)}</b><small>minutes</small></div></div>
 <h2>Video of the day</h2>${video(pick)}`},
 train(){return`<h1>Timed workouts</h1><p>30 seconds work, 30 seconds rest.</p><h2>Pick a set</h2>${Object.keys(S).map(setRow).join("")}`},
-videos(){const l=V.filter(v=>(area=="all"||v[1]==area)&&v[2]<=max);return`<h1>Videos</h1><p>Rowan Row on YouTube. Needs internet.</p>${chips(Object.entries(AREAS),area,"area")}${chips([[99,"Any length"],[15,"Up to 15 min"],[30,"Up to 30 min"]],max,"max")}${l.map(video).join("")||"<p>No videos match. Try a longer length.</p>"}`},
-history(){return`<h1>History</h1><p>Saved on this phone.</p><h2>${log.length} sessions</h2>${log.map((e,i)=>`<div class="row"><div><span><b>${e.n}</b><small>${new Date(e.t).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"})} · ${e.m} min</small></span></div><button class="log" data-del="${i}">Remove</button></div>`).join("")||"<p>Finish a workout and it shows up here.</p>"}`}};
+videos(){const l=V.filter(v=>(area=="all"||v[1]==area)&&v[2]<=max);return`<h1>Videos</h1>${myVideos()}<h2>Rowan Row on YouTube</h2><p>Needs internet.</p>${chips(Object.entries(AREAS),area,"area")}${chips([[99,"Any length"],[15,"Up to 15 min"],[30,"Up to 30 min"]],max,"max")}${l.map(video).join("")||"<p>No videos match. Try a longer length.</p>"}`},
+history(){return`<h1>History</h1><p>Saved on this phone.</p><h2>${log.length} sessions</h2>${log.map((e,i)=>`<div class="row"><div><span><b>${esc(e.n)}</b><small>${new Date(e.t).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"})} · ${e.m} min</small></span></div><button class="log" data-del="${i}">Remove</button></div>`).join("")||"<p>Finish a workout and it shows up here.</p>"}`}};
 function render(){$("screen").innerHTML=screens[tab]();$("nav").innerHTML=[["home","Home"],["train","Train"],["videos","Videos"],["history","History"]].map(([k,l])=>`<button data-tab="${k}" ${k==tab?'aria-current="page"':""}><i></i>${l}</button>`).join("")}
 function beep(f){try{const o=audio.createOscillator();o.frequency.value=f;o.connect(audio.destination);o.start();o.stop(audio.currentTime+.18)}catch(e){}try{navigator.vibrate(150)}catch(e){}}
 function start(key){const keys=key=="all"?Object.keys(S):[key];P={name:key=="all"?"Full circuit":key,list:keys.flatMap(k=>S[k]),i:0,phase:"ready",len:5,left:5,end:Date.now()+5000,paused:false};
@@ -29,7 +41,7 @@ function phase(p,s){P.phase=p;P.len=P.left=s;P.end=Date.now()+s*1000}
 function next(){if(P.phase=="work"){if(P.i==P.list.length-1)return finish();P.i++;phase("rest",30);beep(440)}else{phase("work",30);beep(880)}if(P.paused)P.end=0;draw()}
 function step(){if(P.paused||P.phase=="done")return;const n=Math.ceil((P.end-Date.now())/1000);if(n<=0)next();else if(n!=P.left){P.left=n;if(n<=3)beep(660);draw()}}
 function finish(){add(P.name,P.list.length);P.phase="done";clearInterval(tick);beep(990);draw()}
-function close(){clearInterval(tick);P=null;try{lock.release()}catch(e){}$("player").hidden=true;render()}
+function close(){clearInterval(tick);P=null;try{lock.release()}catch(e){}$("player").hidden=true;$("player").innerHTML="";if(url){URL.revokeObjectURL(url);url=null}render()}
 function draw(){const b=$("player");if(P.phase=="done"){b.innerHTML=`<span></span><div><h1>Workout complete</h1><p>${P.name} · ${P.list.length} minutes</p></div><button class="btn" data-close>Done</button>`;return}
 const w=P.phase=="work";b.innerHTML=`<div><p>${P.name} · ${P.i+1} of ${P.list.length}</p></div><div><p style="color:var(${w?"--acc":"--rest"});font-weight:800">${w?"WORK":P.phase=="rest"?"REST, UP NEXT":"GET READY"}</p><h1>${P.list[P.i]}</h1></div>
 <div class="ring" style="--p:${P.left/P.len*100};--c:var(${w?"--acc":"--rest"})"><div>${P.left}</div></div>
@@ -39,8 +51,11 @@ if(d.tab){tab=d.tab;scrollTo(0,0);render()}else if(d.set)start(d.set);else if(d.
 else if(d.log){const v=V.find(v=>v[3]==d.log);add(v[0],v[2]);t.textContent="Logged";t.disabled=true}
 else if(d.del){log.splice(+d.del,1);write();render()}
 else if("close"in d)close();
+else if(d.play)play(d.play);
+else if(d.drop){if(t.textContent=="Remove")t.textContent="Tap again";else store("readwrite",o=>o.delete(+d.drop)).then(load)}
 else if("pause"in d){P.paused=!P.paused;if(!P.paused)P.end=Date.now()+P.left*1000;draw()}
 else if("skip"in d){if(P.i==P.list.length-1)close();else{P.i++;phase("rest",30);if(P.paused)P.end=0;draw()}}});
+document.addEventListener("change",e=>{if(e.target.id=="file"&&e.target.files.length)importFiles([...e.target.files])});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&P)wake()});
 if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
-render();
+render();load();
