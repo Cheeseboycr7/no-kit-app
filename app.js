@@ -1,0 +1,46 @@
+const $=id=>document.getElementById(id);
+const read=()=>{try{return JSON.parse(localStorage.getItem("log"))||[]}catch(e){return[]}};
+let log=read(),tab="home",area="all",max=99,P=null,tick=null,lock=null,audio=null;
+const write=()=>{try{localStorage.setItem("log",JSON.stringify(log))}catch(e){}};
+const day=t=>new Date(t).toDateString();
+const add=(n,m)=>{log.unshift({n,m,t:Date.now()});write()};
+const AREAS={all:"All",full:"Full body",upper:"Upper",lower:"Lower",abs:"Abs"};
+const mins=k=>S[k].length; // 30 s work plus 30 s rest is one minute each
+function streak(){const s=new Set(log.map(e=>day(e.t)));const d=new Date();if(!s.has(d.toDateString()))d.setDate(d.getDate()-1);let n=0;while(s.has(d.toDateString())){n++;d.setDate(d.getDate()-1)}return n}
+function week(){const now=new Date(),d=new Date(now);d.setDate(d.getDate()-(d.getDay()+6)%7);return[..."MTWTFSS"].map(l=>{const on=log.some(e=>day(e.t)===d.toDateString());const h=`<div>${l}<span class="${on?"on":""}">${d.getDate()}</span></div>`;d.setDate(d.getDate()+1);return h}).join("")}
+const video=([n,a,m,id])=>`<div class="row"><a href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener"><span class="thumb" style="background-image:url(https://i.ytimg.com/vi/${id}/mqdefault.jpg)"></span><span><b>${n}</b><small>${m} min · ${AREAS[a]}</small></span></a><button class="log" data-log="${id}">Done</button></div>`;
+const setRow=k=>`<button class="row" data-set="${k}"><span class="thumb">${mins(k)} MIN</span><div><span><b>${k}</b><small>${S[k].length} exercises · works offline</small></span></div></button>`;
+const chips=(items,cur,key)=>`<div class="chips">${items.map(([k,l])=>`<button data-${key}="${k}" aria-pressed="${k==cur}">${l}</button>`).join("")}</div>`;
+const screens={
+home(){const pick=V[Math.floor(Date.now()/864e5)%V.length];return`<h1>Let's train</h1><p>No equipment needed.</p>
+<div class="hero"><p>Quick start, works offline</p><b>Full circuit<br>${Object.keys(S).reduce((t,k)=>t+mins(k),0)} minutes</b><button class="btn" data-set="all">Start workout</button></div>
+<h2>This week</h2><div class="card week">${week()}</div>
+<div class="stats"><div class="card"><b>${streak()}</b><small>day streak</small></div><div class="card"><b>${log.length}</b><small>sessions</small></div><div class="card"><b>${log.reduce((t,e)=>t+(e.m||0),0)}</b><small>minutes</small></div></div>
+<h2>Video of the day</h2>${video(pick)}`},
+train(){return`<h1>Timed workouts</h1><p>30 seconds work, 30 seconds rest.</p><h2>Pick a set</h2>${Object.keys(S).map(setRow).join("")}`},
+videos(){const l=V.filter(v=>(area=="all"||v[1]==area)&&v[2]<=max);return`<h1>Videos</h1><p>Rowan Row on YouTube. Needs internet.</p>${chips(Object.entries(AREAS),area,"area")}${chips([[99,"Any length"],[15,"Up to 15 min"],[30,"Up to 30 min"]],max,"max")}${l.map(video).join("")||"<p>No videos match. Try a longer length.</p>"}`},
+history(){return`<h1>History</h1><p>Saved on this phone.</p><h2>${log.length} sessions</h2>${log.map((e,i)=>`<div class="row"><div><span><b>${e.n}</b><small>${new Date(e.t).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"})} · ${e.m} min</small></span></div><button class="log" data-del="${i}">Remove</button></div>`).join("")||"<p>Finish a workout and it shows up here.</p>"}`}};
+function render(){$("screen").innerHTML=screens[tab]();$("nav").innerHTML=[["home","Home"],["train","Train"],["videos","Videos"],["history","History"]].map(([k,l])=>`<button data-tab="${k}" ${k==tab?'aria-current="page"':""}><i></i>${l}</button>`).join("")}
+function beep(f){try{const o=audio.createOscillator();o.frequency.value=f;o.connect(audio.destination);o.start();o.stop(audio.currentTime+.18)}catch(e){}try{navigator.vibrate(150)}catch(e){}}
+function start(key){const keys=key=="all"?Object.keys(S):[key];P={name:key=="all"?"Full circuit":key,list:keys.flatMap(k=>S[k]),i:0,phase:"ready",len:5,left:5,end:Date.now()+5000,paused:false};
+try{audio=audio||new AudioContext();audio.resume()}catch(e){}wake();$("player").hidden=false;clearInterval(tick);tick=setInterval(step,200);draw()}
+async function wake(){try{lock=await navigator.wakeLock.request("screen")}catch(e){}}
+function phase(p,s){P.phase=p;P.len=P.left=s;P.end=Date.now()+s*1000}
+function next(){if(P.phase=="work"){if(P.i==P.list.length-1)return finish();P.i++;phase("rest",30);beep(440)}else{phase("work",30);beep(880)}if(P.paused)P.end=0;draw()}
+function step(){if(P.paused||P.phase=="done")return;const n=Math.ceil((P.end-Date.now())/1000);if(n<=0)next();else if(n!=P.left){P.left=n;if(n<=3)beep(660);draw()}}
+function finish(){add(P.name,P.list.length);P.phase="done";clearInterval(tick);beep(990);draw()}
+function close(){clearInterval(tick);P=null;try{lock.release()}catch(e){}$("player").hidden=true;render()}
+function draw(){const b=$("player");if(P.phase=="done"){b.innerHTML=`<span></span><div><h1>Workout complete</h1><p>${P.name} · ${P.list.length} minutes</p></div><button class="btn" data-close>Done</button>`;return}
+const w=P.phase=="work";b.innerHTML=`<div><p>${P.name} · ${P.i+1} of ${P.list.length}</p></div><div><p style="color:var(${w?"--acc":"--rest"});font-weight:800">${w?"WORK":P.phase=="rest"?"REST, UP NEXT":"GET READY"}</p><h1>${P.list[P.i]}</h1></div>
+<div class="ring" style="--p:${P.left/P.len*100};--c:var(${w?"--acc":"--rest"})"><div>${P.left}</div></div>
+<p>${w&&P.list[P.i+1]?"Next: "+P.list[P.i+1]:"&nbsp;"}</p><div class="ctl"><button data-close>Quit</button><button class="btn" data-pause>${P.paused?"Resume":"Pause"}</button><button data-skip>Skip</button></div>`}
+document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;const d=t.dataset;
+if(d.tab){tab=d.tab;scrollTo(0,0);render()}else if(d.set)start(d.set);else if(d.area){area=d.area;render()}else if(d.max){max=+d.max;render()}
+else if(d.log){const v=V.find(v=>v[3]==d.log);add(v[0],v[2]);t.textContent="Logged";t.disabled=true}
+else if(d.del){log.splice(+d.del,1);write();render()}
+else if("close"in d)close();
+else if("pause"in d){P.paused=!P.paused;if(!P.paused)P.end=Date.now()+P.left*1000;draw()}
+else if("skip"in d){if(P.i==P.list.length-1)close();else{P.i++;phase("rest",30);if(P.paused)P.end=0;draw()}}});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&P)wake()});
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+render();
